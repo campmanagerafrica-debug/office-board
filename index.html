@@ -2798,47 +2798,9 @@ function smear(source,x,y,w,h,heavy){
  ghost.restore();
 }
 function applyWipe(path,withGhosts,keep){
- if(withGhosts){
-  let left=W,right=0,top=H,bottom=0;
-  for(const [x,y] of path){
-   left=Math.min(left,x);right=Math.max(right,x);
-   top=Math.min(top,y);bottom=Math.max(bottom,y);
-  }
-  const pad=radius+2,x=Math.max(0,Math.floor((left-pad)*dpr)),y=Math.max(0,Math.floor((top-pad)*dpr));
-  const w=Math.min(inkC.width,Math.ceil((right+pad)*dpr))-x;
-  const h=Math.min(inkC.height,Math.ceil((bottom+pad)*dpr))-y;
-  // Isolate only the pixels picked up by this pass, including both fonts.
-  tmp.save();
-  tmp.setTransform(1,0,0,1,0,0);
-  tmp.clearRect(x,y,w,h);
-  tmp.drawImage(inkC,x,y,w,h,x,y,w,h);
-  if(keep&&w>0&&h>0){
-   // Exclude even translucent marker and antialiased edges from the smear.
-   // A destination-out pass alone would leave alpha * (1 - alpha).
-   const mask=targetCtx.getImageData(x,y,w,h).data;
-   const picked=tmp.getImageData(x,y,w,h);
-   for(let i=3;i<mask.length;i+=4)if(mask[i])picked.data[i]=0;
-   tmp.putImageData(picked,x,y);
-  }
-  tmp.setTransform(dpr,0,0,dpr,0,0);
-  tmp.globalCompositeOperation='destination-in';
-  tmp.strokeStyle='#000';
-  wipeShape(tmp,path,radius*2);
-  tmp.restore();
-  // Fade old residue slightly so repeated passes don't build an opaque stripe.
-  ghost.save();
-  ghost.filter='blur('+(7*dpr)+'px)';
-  traceWipe(ghost,path,radius*2-6);
-  ghost.globalCompositeOperation='destination-out';
-  ghost.globalAlpha=.16;
-  ghost.stroke();
-  ghost.globalCompositeOperation='source-over';
-  ghost.strokeStyle='#847e79';
-  ghost.globalAlpha=.032;
-  ghost.stroke();
-  ghost.restore();
-  smear(tmpC,x,y,w,h,false);
- }
+ // Wipe fix 16.12: a wipe leaves no permanent trace, neither a smudge of the
+ // erased ink nor the faint grey cloth streak. Only the short dust animation.
+ // (withGhosts is kept for the callers; nothing is painted onto #ghost here.)
  cutInk(path,1);
  if(keep){
   // Put back only the part inside this wipe. Adding the complementary
