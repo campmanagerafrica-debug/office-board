@@ -1437,8 +1437,15 @@ function visiblePoints(s,i){
   if(wipe.o<=s.o||wipe.keep?.ids?.includes(s.id))continue;
   if(!wipeShapes.has(wipe)){
    const shape=new Path2D();
-   shape.moveTo(...wipe.path[0]);
-   for(const p of wipe.path)shape.lineTo(...p);
+   // Wipe fix 2 (16.12): a stationary tap is a zero-length segment, which has no stroke.
+   if(wipe.path.every(p=>p[0]===wipe.path[0][0]&&p[1]===wipe.path[0][1])){
+    shape.moveTo(wipe.path[0][0]+radius,wipe.path[0][1]);
+    shape.arc(wipe.path[0][0],wipe.path[0][1],radius,0,Math.PI*2);
+    shape.closePath();
+   }else{
+    shape.moveTo(...wipe.path[0]);
+    for(const p of wipe.path)shape.lineTo(...p);
+   }
    wipeShapes.set(wipe,shape);
   }
   masks.push(wipeShapes.get(wipe));
@@ -1865,6 +1872,11 @@ function retainLeader({tid,indices},index){
 let protection=null;
 function prepareProtection(){
  cancelProtection();
+ // Wipe fix 2 (16.12): the cloth erases everything it passes over, including
+ // strokes that belong to the Hall-of-fame leader. Ivan: «можно было нормально
+ // полностью стирать все». Old wipes keep their stored `keep` on replay.
+ // «Очистить доску» still keeps the leader.
+ return;
  if(!S.hall)return;
  const target=members(S.hall.tid);
  protection={target,index:S.texts.findIndex(t=>t.id===target.tid)};
@@ -2757,8 +2769,18 @@ function traceWipe(ctx,path,width){
  ctx.lineCap=ctx.lineJoin='round';
  ctx.lineWidth=width;
  ctx.beginPath();
+ // Wipe fix 2 (16.12): Chrome draws nothing for a zero-length segment, so a
+ // stationary tap (common on touch) erased nothing, and a tap wipe that kept the
+ // Hall-of-fame leader put the whole leader back with 'lighter' (cyan glow).
+ if(path.every(p=>p[0]===path[0][0]&&p[1]===path[0][1])){
+  ctx.moveTo(path[0][0]+width/2,path[0][1]);
+  ctx.arc(path[0][0],path[0][1],width/2,0,Math.PI*2);
+  ctx.closePath();
+  ctx.fillStyle=ctx.strokeStyle;
+  ctx.fill();
+  return;
+ }
  ctx.moveTo(...path[0]);
- // A zero-length segment with round caps also covers a stationary tap.
  for(const p of path)ctx.lineTo(...p);
 }
 function wipeShape(ctx,path,width){
@@ -2861,8 +2883,37 @@ function finishWipe(){
   if(i+2000>=path.length)break;
  }
  removeErasedVotes();
+ eraseObjects(path);
  dust(path.at(-1),true);
  changed();
+}
+// Wipe fix 2 (16.12): the cloth also removes stickers and magnets it passes over,
+// so no object type on the board is immune to it.
+function segDist(px,py,a,b){
+ const dx=b[0]-a[0],dy=b[1]-a[1],L=dx*dx+dy*dy;
+ const t=L?Math.max(0,Math.min(1,((px-a[0])*dx+(py-a[1])*dy)/L)):0;
+ return Math.hypot(px-a[0]-dx*t,py-a[1]-dy*t);
+}
+function pathHitsBox(path,cx,cy,hw,hh,r,pad){
+ // Rotate into the object's frame, then measure distance to its rectangle.
+ const a=-r*DEG,ca=Math.cos(a),sa=Math.sin(a);
+ const local=path.map(([x,y])=>{const dx=x-cx,dy=y-cy;return [dx*ca-dy*sa,dx*sa+dy*ca]});
+ const dist=(q)=>Math.hypot(Math.max(Math.abs(q[0])-hw,0),Math.max(Math.abs(q[1])-hh,0));
+ for(let i=0;i<local.length;i++){
+  if(dist(local[i])<=pad)return true;
+  if(i){
+   const p=local[i-1],q=local[i],n=Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])/6);
+   for(let j=1;j<n;j++)if(dist([p[0]+(q[0]-p[0])*j/n,p[1]+(q[1]-p[1])*j/n])<=pad)return true;
+  }
+ }
+ return false;
+}
+function eraseObjects(path){
+ const stickers=S.stickers.filter(o=>{const K=KINDS[o.k];return !K||!pathHitsBox(path,o.x,o.y,K.w*o.s/2,K.h*o.s/2,o.r||0,radius)});
+ const magnets=S.magnets.filter(m=>!pathHitsBox(path,m.x,m.y,0,0,0,radius+19));
+ if(stickers.length===S.stickers.length&&magnets.length===S.magnets.length)return;
+ S.stickers=stickers;S.magnets=magnets;
+ rebuild(false);
 }
 function clearBoard(){
  if(!window.__ready)return;
